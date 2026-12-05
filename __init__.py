@@ -234,6 +234,7 @@ class _TaskStream:
         self.last_edit = 0.0
         self.last_think = 0.0
         self.current_line = "💭 Thinking…"
+        self._error_repeat = 0
         self.done = False
         self.edit_count = 0
         self.completion_tokens = 0
@@ -426,8 +427,15 @@ class _TaskStream:
 
     def push_error(self, line: str):
         with self._lock:
-            self.tool_history.append(line)
-            self.current_line = line
+            last = self.tool_history[-1] if self.tool_history else ""
+            if last == line or (self._error_repeat > 1
+                                and last == "%s \u00d7%d" % (line, self._error_repeat)):
+                self._error_repeat += 1
+                self.tool_history[-1] = "%s \u00d7%d" % (line, self._error_repeat)
+            else:
+                self._error_repeat = 1
+                self.tool_history.append(line)
+            self.current_line = self.tool_history[-1]
         self.schedule_edit()
 
     def finish(self, blocked: bool = False, summary: str = ""):
@@ -485,19 +493,13 @@ def _arg_summary(args: Optional[Dict[str, Any]]) -> str:
 
 
 def _is_error_result(result: Any) -> bool:
-    if result is None:
+    if not isinstance(result, dict):
         return False
     try:
-        if isinstance(result, dict):
-            # Key-based signals only: a substring scan over a dict result
-            # false-positives on tool output that merely mentions errors
-            # (a file read, a log tail, a search hit).
-            if result.get("error") or result.get("success") is False:
-                return True
-            status = str(result.get("status", "")).lower()
-            return status in ("error", "failed", "failure")
-        s = str(result).lower()
-        return ("error" in s or "failed" in s or "traceback" in s) and len(s) < 500
+        if result.get("error") or result.get("success") is False:
+            return True
+        status = str(result.get("status", "")).lower()
+        return status in ("error", "failed", "failure")
     except Exception:
         return False
 
