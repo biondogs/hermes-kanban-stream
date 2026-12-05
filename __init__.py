@@ -200,15 +200,16 @@ def _tg_async(method: str, params: Dict[str, Any], token: str,
     thread does not carry the profile's secret scope.
     """
     def _worker():
+        result = None
         try:
             result = _tg_request(method, params, token)
-            if on_result and result:
-                try:
-                    on_result(result)
-                except Exception:
-                    pass
         except Exception:
-            pass  # fail open, never disrupt agent loop
+            result = None
+        if on_result:
+            try:
+                on_result(result)
+            except Exception:
+                pass  # fail open, never disrupt agent loop
 
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
@@ -321,15 +322,16 @@ class _TaskStream:
             self._send_in_flight = True
         text = self._format(final=final, blocked=blocked, summary=summary)
         def _on_result(result):
-            try:
-                mid = result.get("result", {}).get("message_id")
-                with self._lock:
-                    self._send_in_flight = False
-                    if mid:
-                        self.message_id = mid
-            except Exception:
-                with self._lock:
-                    self._send_in_flight = False
+            mid = None
+            if isinstance(result, dict):
+                try:
+                    mid = result.get("result", {}).get("message_id")
+                except Exception:
+                    mid = None
+            with self._lock:
+                self._send_in_flight = False
+                if mid:
+                    self.message_id = mid
         _tg_async("sendMessage", {"chat_id": chat, "text": text}, token,
                   on_result=_on_result)
 
